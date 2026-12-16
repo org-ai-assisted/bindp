@@ -155,6 +155,7 @@ unsigned short get_address_family(const struct sockaddr *sk) {
 
 
 int bind (int fd, const struct sockaddr *sk, socklen_t sl) {
+    int saved_errno = errno;
     unsigned short _pf = get_address_family(sk);
     int sock_domain = 0;
     socklen_t sock_domain_len = (socklen_t)sizeof(sock_domain);
@@ -248,8 +249,6 @@ int bind (int fd, const struct sockaddr *sk, socklen_t sl) {
     }
 
     if (sock_domain == AF_INET || sock_domain == AF_INET6) {
-        int saved_errno = errno;
-
         if (reuse_addr) {
             setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse_addr, sizeof(reuse_addr));
         }
@@ -267,15 +266,16 @@ int bind (int fd, const struct sockaddr *sk, socklen_t sl) {
                 setsockopt(fd, SOL_IPV6, IPV6_TRANSPARENT, &ip_transparent, sizeof(ip_transparent));
             }
         }
-
-        /*
-            These option setsockopts are best-effort and their return is ignored,
-            so restore errno: a failed one (e.g. IP_TRANSPARENT without
-            CAP_NET_ADMIN -> EPERM) must not leak into a later successful bind().
-        */
-        errno = saved_errno;
     }
 
+    /*
+        Every probe bindp made above -- the SO_DOMAIN query and the best-effort
+        option setsockopts -- ignores its return and may set errno (e.g.
+        IP_TRANSPARENT without CAP_NET_ADMIN -> EPERM, or a denied getsockopt).
+        Restore the caller's entry errno so none of them leaks into a successful
+        real_bind(); a failed real_bind() sets errno itself, after this point.
+    */
+    errno = saved_errno;
     return real_bind (fd, sk, sl);
 }
 
