@@ -31,7 +31,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  ## Cancel superseded PR runs; never cancel an in-flight master fuzz run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dist-ai-fuzz:
