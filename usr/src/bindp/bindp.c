@@ -159,7 +159,7 @@ int bind (int fd, const struct sockaddr *sk, socklen_t sl) {
     int sock_domain = 0;
     socklen_t sock_domain_len = (socklen_t)sizeof(sock_domain);
 
-    /* TODO: Add IPv6 support. */
+    /* TODO: Add IPv6 support. https://github.com/Kicksecure/bindp/issues/4 */
 
     switch (_pf) {
         case AF_INET:
@@ -236,14 +236,20 @@ int bind (int fd, const struct sockaddr *sk, socklen_t sl) {
     }
 
     /*
-        Make sure the socket is a IP socket before setting socket options. None
-        of these options make sense for UNIX (or other) sockets.
+        Only set socket options on an IP socket: none of these make sense for
+        UNIX (or other) sockets. SO_REUSEADDR/SO_REUSEPORT are SOL_SOCKET and
+        apply to both IPv4 and IPv6. IP_TRANSPARENT is per-family: SOL_IP for
+        AF_INET, SOL_IPV6/IPV6_TRANSPARENT for AF_INET6 (both set the same kernel
+        transparent flag). The v6 level is used rather than the SOL_IP compat
+        path because that path excludes SOCK_RAW sockets (ENOPROTOOPT).
     */
     if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &sock_domain, &sock_domain_len) != 0) {
         sock_domain = _pf;
     }
 
-    if (sock_domain == AF_INET) {
+    if (sock_domain == AF_INET || sock_domain == AF_INET6) {
+        int saved_errno = errno;
+
         if (reuse_addr) {
             setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse_addr, sizeof(reuse_addr));
         }
@@ -255,8 +261,19 @@ int bind (int fd, const struct sockaddr *sk, socklen_t sl) {
 #endif
 
         if (ip_transparent) {
-            setsockopt(fd, SOL_IP, IP_TRANSPARENT, &ip_transparent, sizeof(ip_transparent));
+            if (sock_domain == AF_INET) {
+                setsockopt(fd, SOL_IP, IP_TRANSPARENT, &ip_transparent, sizeof(ip_transparent));
+            } else {
+                setsockopt(fd, SOL_IPV6, IPV6_TRANSPARENT, &ip_transparent, sizeof(ip_transparent));
+            }
         }
+
+        /*
+            These option setsockopts are best-effort and their return is ignored,
+            so restore errno: a failed one (e.g. IP_TRANSPARENT without
+            CAP_NET_ADMIN -> EPERM) must not leak into a later successful bind().
+        */
+        errno = saved_errno;
     }
 
     return real_bind (fd, sk, sl);
